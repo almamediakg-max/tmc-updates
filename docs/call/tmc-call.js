@@ -20,7 +20,8 @@
     connect() {
       if (this.closed) return;
       const token = Math.random().toString(36).slice(2);
-      const url = `wss://${SIGNAL_HOST}/peerjs?key=peerjs&id=${encodeURIComponent(this.id)}&token=${token}`;
+      const base = root.TMC_SIGNAL_URL || `wss://${SIGNAL_HOST}/peerjs`;
+      const url = `${base}?key=peerjs&id=${encodeURIComponent(this.id)}&token=${token}`;
       let ws;
       try { ws = new WebSocket(url); } catch (e) { this.retry(); return; }
       this.ws = ws;
