@@ -117,20 +117,43 @@
     };
 
     sig = new TmcCall.Signal(myId, onSignal);
-    sig.onState = (s) => { if (s === 'error') setStatus('Сервер менен байланыш жок. Бир аздан кийин кайра аракет кылыңыз.'); };
+    let netOk = false;
+    sig.onState = (s) => {
+      if (s === 'open') { netOk = true; if (!rang && !answered) setStatus('📡 Сервер туташты. Студияны издеп жатабыз…'); }
+      if (s === 'error') setStatus('Сервер менен байланыш жок. Бир аздан кийин кайра аракет кылыңыз.');
+    };
+    setStatus('📡 Сервер менен туташууда…');
+    setTimeout(() => { if (!netOk && !ended) setStatus('Сервер менен туташа албай жатат. Интернетти текшериңиз же башка тармактан (Wi-Fi / мобилдик) аракет кылыңыз.'); }, 10000);
     const offer = await pc.createOffer();
     offer.sdp = TmcCall.hiQualitySdp(offer.sdp);
     await pc.setLocalDescription(offer);
-    sig.send('OFFER', studioId, { k: 'knock', callId, name, video: cam, sdp: pc.localDescription.sdp });
-    setStatus('📞 Чалып жатасыз… DJ кабыл алганча күтүңүз.');
-    knockTimer = setInterval(() => { if (!answered && !ended) sig.send('OFFER', studioId, { k: 'ping', callId, name }); }, 10000);
+    // Байланыш даректерин чогултуп бүтөбүз (3 секундга чейин) — алар чакырыктын ичине кошулат
+    await new Promise((res) => {
+      if (pc.iceGatheringState === 'complete') return res();
+      const t = setTimeout(res, 3000);
+      pc.addEventListener('icegatheringstatechange', () => { if (pc.iceGatheringState === 'complete') { clearTimeout(t); res(); } });
+    });
+    const knock = () => sig.send('OFFER', studioId, { k: 'knock', callId, name, video: cam, sdp: pc.localDescription.sdp });
+    knock();
+    let tries = 0;
+    // Студия "коңгуроо угулду" деп жооп бергенче чакырыкты кайталайбыз
+    knockTimer = setInterval(() => {
+      if (answered || ended) return;
+      tries++;
+      knock();
+      if (!rang && netOk && tries === 4) setStatus('⏳ Студия жооп бербей жатат. Радиодо программа ачык экенин текшериңиз. Биз чалууну улантып жатабыз…');
+    }, 4000);
   }
 
-  let answered = false, knockTimer = null;
+  let answered = false, rang = false, knockTimer = null;
   async function onSignal(m) {
     const p = m.payload || {};
     if (m.type === 'EXPIRE') { if (!answered) setStatus('Студия азыр байланышта эмес. Бир аздан кийин кайра чалыңыз.'); return; }
     if (p.callId && p.callId !== callId) return;
+    if (m.type === 'OFFER' && p.k === 'ringing') {
+      if (!rang && !answered) { rang = true; setStatus('📞 Студияда коңгуроо кагылып жатат… DJ кабыл алганча күтүңүз.'); }
+      return;
+    }
     if (m.type === 'ANSWER' && p.sdp) {
       answered = true;
       await pc.setRemoteDescription({ type: 'answer', sdp: TmcCall.hiQualitySdp(p.sdp) });
