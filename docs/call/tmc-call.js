@@ -1,10 +1,69 @@
-// TMC чалуу: студия менен коноктун ортосундагы байланыш (WebRTC + PeerJS сигнал сервери)
+// TMC чалуу: студия менен коноктун ортосундагы байланыш (WebRTC + MQTT сигнал)
 // Бул файл TMC 01v'де да, коноктун баракчасында да бирдей колдонулат.
 (function (root) {
   'use strict';
 
-  const SIGNAL_HOST = '0.peerjs.com';
   const ICE = [{ urls: 'stun:stun.l.google.com:19302' }, { urls: 'stun:stun1.l.google.com:19302' }];
+  // Бири-бирин табуу үчүн ачык MQTT серверлери. Үчөө тең бир убакта колдонулат:
+  // бирөө иштебей калса, калгандары аркылуу байланыш уланат.
+  const BROKERS = ['wss://broker.hivemq.com:8884/mqtt', 'wss://broker.emqx.io:8084/mqtt', 'wss://test.mosquitto.org:8081'];
+  const TOPIC = 'tmc-call/v1/';
+
+  const te = new TextEncoder(), td = new TextDecoder();
+  const mStr = (s) => { const b = te.encode(s); return [b.length >> 8, b.length & 255, ...b]; };
+  const mLen = (n) => { const o = []; do { let d = n % 128; n = Math.floor(n / 128); if (n > 0) d |= 128; o.push(d); } while (n > 0); return o; };
+  const mPkt = (h, body) => { const head = [h, ...mLen(body.length)]; const u = new Uint8Array(head.length + body.length); u.set(head, 0); u.set(body, head.length); return u; };
+  const cat = (a, b) => { const u = new Uint8Array(a.length + b.length); u.set(a, 0); u.set(b, a.length); return u; };
+
+  // Бир MQTT серверге туташуу
+  class Broker {
+    constructor(url, topic, onMsg, onChange) {
+      this.url = url; this.topic = topic; this.onMsg = onMsg; this.onChange = onChange;
+      this.ok = false; this.closed = false; this.connect();
+    }
+    connect() {
+      if (this.closed) return;
+      let ws;
+      try { ws = new WebSocket(this.url, 'mqtt'); } catch (e) { this.retry(); return; }
+      ws.binaryType = 'arraybuffer';
+      this.ws = ws;
+      let buf = new Uint8Array(0);
+      ws.onopen = () => ws.send(mPkt(0x10, [...mStr('MQTT'), 4, 2, 0, 60, ...mStr('tmc' + Math.random().toString(36).slice(2, 14))]));
+      ws.onmessage = (e) => {
+        buf = cat(buf, new Uint8Array(e.data));
+        for (;;) {
+          if (buf.length < 2) return;
+          let i = 1, m = 1, L = 0, b;
+          do { if (i >= buf.length) return; b = buf[i++]; L += (b & 127) * m; m *= 128; } while (b & 128);
+          if (buf.length < i + L) return;
+          const h = buf[0], body = buf.slice(i, i + L);
+          buf = buf.slice(i + L);
+          const t = h & 0xf0;
+          if (t === 0x20) { // CONNACK
+            if (body[1] !== 0) { try { ws.close(); } catch {} return; }
+            ws.send(mPkt(0x82, [0, 1, ...mStr(this.topic), 0]));
+          } else if (t === 0x90) { // SUBACK
+            this.ok = true; this.onChange();
+          } else if (t === 0x30) { // PUBLISH
+            const tl = (body[0] << 8) | body[1];
+            let off = 2 + tl; if (h & 0x06) off += 2;
+            try { this.onMsg(JSON.parse(td.decode(body.slice(off)))); } catch {}
+          }
+        }
+      };
+      ws.onclose = () => { const was = this.ok; this.ok = false; clearInterval(this.ping); if (was) this.onChange(); this.retry(); };
+      ws.onerror = () => {};
+      clearInterval(this.ping);
+      this.ping = setInterval(() => { if (ws.readyState === 1) ws.send(new Uint8Array([0xc0, 0])); }, 30000);
+    }
+    retry() { if (!this.closed) setTimeout(() => this.connect(), 3000); }
+    publish(topic, text) {
+      if (!this.ok || !this.ws || this.ws.readyState !== 1) return false;
+      this.ws.send(mPkt(0x30, [...mStr(topic), ...te.encode(text)]));
+      return true;
+    }
+    close() { this.closed = true; clearInterval(this.ping); try { this.ws.send(new Uint8Array([0xe0, 0])); this.ws.close(); } catch {} }
+  }
 
   // Сигнал: бири-бирин табуу үчүн кыска билдирүүлөр (OFFER / ANSWER / CANDIDATE)
   class Signal {
@@ -13,45 +72,32 @@
       this.onMessage = onMessage;
       this.onState = () => {};
       this.ready = false;
-      this.closed = false;
       this.queue = [];
-      this.connect();
+      this.seen = new Set();
+      const list = root.TMC_BROKERS || BROKERS;
+      this.brokers = list.map((u) => new Broker(u, TOPIC + id, (m) => this.receive(m), () => this.change()));
     }
-    connect() {
-      if (this.closed) return;
-      const token = Math.random().toString(36).slice(2);
-      const base = root.TMC_SIGNAL_URL || `wss://${SIGNAL_HOST}/peerjs`;
-      const url = `${base}?key=peerjs&id=${encodeURIComponent(this.id)}&token=${token}`;
-      let ws;
-      try { ws = new WebSocket(url); } catch (e) { this.retry(); return; }
-      this.ws = ws;
-      ws.onmessage = (e) => {
-        let m;
-        try { m = JSON.parse(e.data); } catch { return; }
-        if (m.type === 'OPEN') {
-          this.ready = true;
-          this.onState('open');
-          const q = this.queue; this.queue = [];
-          q.forEach((x) => this.send(x.type, x.dst, x.payload));
-        } else if (m.type === 'ID-TAKEN') {
-          this.onState('id-taken');
-        } else if (m.type === 'ERROR') {
-          this.onState('error', m.payload && m.payload.msg);
-        } else if (['OFFER', 'ANSWER', 'CANDIDATE', 'LEAVE', 'EXPIRE'].includes(m.type)) {
-          this.onMessage(m);
-        }
-      };
-      ws.onclose = () => { this.ready = false; this.onState('closed'); clearInterval(this.hb); this.retry(); };
-      ws.onerror = () => {};
-      clearInterval(this.hb);
-      this.hb = setInterval(() => { if (ws.readyState === 1) ws.send(JSON.stringify({ type: 'HEARTBEAT' })); }, 5000);
+    change() {
+      const ok = this.brokers.some((b) => b.ok);
+      if (ok === this.ready) return;
+      this.ready = ok;
+      this.onState(ok ? 'open' : 'closed');
+      if (ok) { const q = this.queue; this.queue = []; q.forEach((x) => this.send(x.type, x.dst, x.payload)); }
     }
-    retry() { if (!this.closed) setTimeout(() => this.connect(), 3000); }
+    receive(m) {
+      if (!m || !m.mid || this.seen.has(m.mid)) return; // бир эле билдирүү бир нече серверден келет
+      this.seen.add(m.mid);
+      if (this.seen.size > 500) this.seen = new Set([...this.seen].slice(-200));
+      if (['OFFER', 'ANSWER', 'CANDIDATE', 'LEAVE'].includes(m.type)) this.onMessage(m);
+    }
     send(type, dst, payload) {
-      if (!this.ready || !this.ws || this.ws.readyState !== 1) { this.queue.push({ type, dst, payload }); return; }
-      this.ws.send(JSON.stringify({ type, dst, payload }));
+      if (!this.ready) { this.queue.push({ type, dst, payload }); return; }
+      const text = JSON.stringify({ type, src: this.id, dst, payload, mid: Math.random().toString(36).slice(2) + Date.now().toString(36) });
+      let sent = false;
+      this.brokers.forEach((b) => { if (b.publish(TOPIC + dst, text)) sent = true; });
+      if (!sent) this.queue.push({ type, dst, payload });
     }
-    close() { this.closed = true; clearInterval(this.hb); try { this.ws.close(); } catch {} }
+    close() { this.brokers.forEach((b) => b.close()); }
   }
 
   // Opus'ту студия сапатына коюу: 128 кбит/сек, толук тилке, DTX өчүк
