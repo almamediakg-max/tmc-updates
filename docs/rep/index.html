@@ -288,9 +288,9 @@
       return `<div class="item ${cls}" data-id="${it.id}">
         <input type="text" class="ttl" value="${esc(it.title)}" placeholder="Аталышы (мис. Ош, базар)">
         <div class="meta"><span>${String(d.getDate()).padStart(2, '0')}.${String(d.getMonth() + 1).padStart(2, '0')} ${d.getHours()}:${String(d.getMinutes()).padStart(2, '0')} · ${fmt(it.trimE - it.trimS)}</span><span class="badge">${st}${it.err ? ' — ' + esc(it.err) : ''}</span></div>
-        <div class="btns">
+        <div class="btns" style="grid-template-columns:repeat(${listener ? 3 : 4},1fr)">
           <button data-a="play">▶ Угуу</button><button data-a="trim">✂ Кесүү</button>
-          <button data-a="share">📤 Telegram</button><button data-a="del">🗑</button>
+          ${listener ? '' : '<button data-a="share">📤 Telegram</button>'}<button data-a="del">🗑</button>
         </div>
         ${it.status !== 'sent' ? '<button class="big send" data-a="send" style="background:#1f8f4e;color:#fff">📨 Студияга жөнөтүү</button>' : ''}
         ${openTrim === it.id ? `<div class="trim">
