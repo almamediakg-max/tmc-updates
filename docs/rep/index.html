@@ -74,7 +74,7 @@
     <button class="rec" id="btnRec">● Жазуу</button>
     <div class="timer" id="timer">0:00</div>
     <div class="meter"><div id="meter"></div></div>
-    <div class="hint" id="recHint">Телефонду оозуңуздан 15–20 см аралыкта кармаңыз.</div>
+    <div class="hint" id="recHint">Телефонду оозуңуздан 15–20 см аралыкта кармаңыз, сүйлөп жатканда колуңузду кыймылдатпаңыз.</div>
   </div>
 
   <!-- Жазуу токтогондон кийин дароо ушул жерде: угуу, жөнөтүү же өчүрүп кайра жазуу -->
@@ -149,7 +149,7 @@
   const delItem = (id) => tx('items', 'readwrite', (s) => s.delete(id));
 
   // ---------- Жазуу ----------
-  let rec = null, recStream = null, recId = null, recStart = 0, recTimer = null, chunks = [];
+  let recCtx = null, rec = null, recStream = null, recId = null, recStart = 0, recTimer = null, chunks = [];
   function pickMime() {
     for (const m of ['audio/webm;codecs=opus', 'audio/mp4', 'audio/ogg;codecs=opus', 'audio/webm']) if (window.MediaRecorder && MediaRecorder.isTypeSupported(m)) return m;
     return '';
@@ -177,7 +177,18 @@
       recStream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false, channelCount: 1, sampleRate: 48000 } });
     } catch { alert('Микрофонго уруксат берилген жок. Браузердин жөндөөсүнөн уруксат бериңиз.'); return; }
     const mime = pickMime();
-    rec = new MediaRecorder(recStream, mime ? { mimeType: mime, audioBitsPerSecond: 128000 } : undefined);
+    // Телефонду кармагандагы дүңгүрөө жана тыкылдоо (100 Гцтен төмөн) жазууга кирбейт
+    let recSrc = recStream;
+    try {
+      const AC = window.AudioContext || window.webkitAudioContext;
+      recCtx = new AC({ sampleRate: 48000 });
+      const hp1 = recCtx.createBiquadFilter(), hp2 = recCtx.createBiquadFilter();
+      hp1.type = hp2.type = 'highpass'; hp1.frequency.value = hp2.frequency.value = 100; hp1.Q.value = hp2.Q.value = 0.707;
+      const dst = recCtx.createMediaStreamDestination();
+      recCtx.createMediaStreamSource(recStream).connect(hp1); hp1.connect(hp2); hp2.connect(dst);
+      recSrc = dst.stream;
+    } catch { recSrc = recStream; }
+    rec = new MediaRecorder(recSrc, mime ? { mimeType: mime, audioBitsPerSecond: 128000 } : undefined);
     recId = 'r' + Date.now().toString(36); chunks = []; recStart = Date.now();
     rec.ondataavailable = (e) => {
       if (!e.data || !e.data.size) return;
@@ -203,6 +214,7 @@
     const blob = new Blob(chunks, { type: mime });
     const dur = (Date.now() - recStart) / 1000;
     recStream.getTracks().forEach((t) => t.stop());
+    try { recCtx && recCtx.close(); } catch {} recCtx = null;
     rec = null;
     try { wake && wake.release(); } catch {}
     const d = new Date(recStart);
