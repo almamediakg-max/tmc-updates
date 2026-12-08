@@ -42,6 +42,13 @@
   .trim .row { display: flex; justify-content: space-between; font-size: 13px; color: #b8bec9; }
   audio { width: 100%; margin-top: 8px; }
   .hidden { display: none; }
+  .review { background: #1d2028; border: 2px solid #43a047; border-radius: 14px; padding: 14px; margin: 6px 0 14px; }
+  .rv-head { font-size: 17px; margin-bottom: 8px; }
+  .rv-play { background: #2a2d34; color: #fff; }
+  .rv-send { background: #1f8f4e; color: #fff; font-size: 19px; padding: 16px; }
+  .rv-row { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+  .rv-row .big { font-size: 15px; }
+  .rv-del { background: #5a2323; color: #fff; }
   .empty { color: #8a909c; font-size: 14px; text-align: center; padding: 14px; }
   .install { background: #1f4f7a; color: #fff; border-radius: 12px; padding: 12px; font-size: 14px; margin-top: 14px; }
 </style>
@@ -59,6 +66,15 @@
     <div class="timer" id="timer">0:00</div>
     <div class="meter"><div id="meter"></div></div>
     <div class="hint" id="recHint">Телефонду оозуңуздан 15–20 см аралыкта кармаңыз.</div>
+  </div>
+
+  <!-- Жазуу токтогондон кийин дароо ушул жерде: угуу, жөнөтүү же өчүрүп кайра жазуу -->
+  <div class="review hidden" id="review">
+    <div class="rv-head">✅ Жазылды: <b id="rvDur">0:00</b></div>
+    <input type="text" id="rvTitle" placeholder="Аталышы (мис. Ош, базардагы баалар)">
+    <button class="big rv-play" id="rvPlay">▶ Кайра угуу</button>
+    <button class="big rv-send" id="rvSend">📨 Студияга жөнөтүү</button>
+    <div class="rv-row"><button class="big" id="rvTrim">✂ Кесүү</button><button class="big rv-del" id="rvDel">🗑 Өчүрүп, кайра жазуу</button></div>
   </div>
 
   <button class="big live" id="btnLive">🔴 Түз эфирге чыгуу (студияга чалуу)</button>
@@ -164,8 +180,9 @@
     await putItem(item);
     await clearChunks(recId);
     $('btnRec').classList.remove('on'); $('btnRec').textContent = '● Жазуу'; $('timer').textContent = '0:00';
-    $('recHint').textContent = 'Сакталды. Атын жазып, «Студияга» басыңыз.';
-    render(item.id);
+    $('recHint').textContent = 'Телефонду оозуңуздан 15–20 см аралыкта кармаңыз.';
+    showReview(item);
+    render();
   }
   function clearChunks(id) {
     return new Promise((res) => {
@@ -192,7 +209,41 @@
       r.onerror = res;
     });
   }
-  $('btnRec').onclick = () => { if (rec) rec.stop(); else startRec(); };
+  $('btnRec').onclick = () => { if (rec) rec.stop(); else { hideReview(); startRec(); } };
+
+  // ---------- Жаңы жазууну дароо карап чыгуу ----------
+  let rvItem = null, rvAudio = null;
+  function showReview(it) {
+    rvItem = it;
+    $('rvDur').textContent = fmt(it.trimE - it.trimS);
+    $('rvTitle').value = '';
+    $('review').classList.remove('hidden');
+    $('review').scrollIntoView({ behavior: 'smooth', block: 'center' });
+  }
+  function hideReview() { if (rvAudio) { rvAudio.pause(); rvAudio = null; } $('rvPlay').textContent = '▶ Кайра угуу'; $('review').classList.add('hidden'); rvItem = null; }
+  async function rvSaveTitle() { if (rvItem && $('rvTitle').value.trim()) { rvItem.title = $('rvTitle').value.trim(); await putItem(rvItem); } }
+  $('rvTitle').addEventListener('change', async () => { await rvSaveTitle(); render(); });
+  $('rvPlay').onclick = () => {
+    if (!rvItem) return;
+    if (rvAudio) { rvAudio.pause(); rvAudio = null; $('rvPlay').textContent = '▶ Кайра угуу'; return; }
+    rvAudio = new Audio(URL.createObjectURL(rvItem.blob)); rvAudio.currentTime = rvItem.trimS; rvAudio.play();
+    $('rvPlay').textContent = '■ Токтотуу';
+    rvAudio.onended = () => { rvAudio = null; $('rvPlay').textContent = '▶ Кайра угуу'; };
+  };
+  $('rvSend').onclick = async () => {
+    if (!rvItem) return;
+    await rvSaveTitle();
+    rvItem.status = 'queued'; rvItem.err = ''; await putItem(rvItem);
+    hideReview(); render(); pump();
+    $('recHint').textContent = navigator.onLine ? '📨 Студияга жөнөтүлүүдө — төмөнкү тизмеден абалын көрөсүз.' : '⏳ Интернет жок — интернет пайда болгондо өзү кетет.';
+  };
+  $('rvDel').onclick = async () => {
+    if (!rvItem) return;
+    if (!confirm('Бул жазууну өчүрүп, кайра жазасызбы?')) return;
+    await delItem(rvItem.id); hideReview(); render();
+    startRec();
+  };
+  $('rvTrim').onclick = async () => { if (!rvItem) return; await rvSaveTitle(); openTrim = rvItem.id; hideReview(); await render(); const el = document.querySelector('.trim'); if (el) el.scrollIntoView({ behavior: 'smooth', block: 'center' }); };
 
   // ---------- Тизме ----------
   let openTrim = null;
