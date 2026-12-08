@@ -1,0 +1,333 @@
+<!DOCTYPE html>
+<html lang="ky">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#c62828">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon.svg">
+<link rel="apple-touch-icon" href="icon.svg">
+<title>Кабарчынын диктофону</title>
+<style>
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  body { margin: 0; font: 16px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; background: #14161a; color: #e6e8ec; display: flex; justify-content: center; }
+  .wrap { width: 100%; max-width: 480px; padding: 18px 16px 60px; }
+  h1 { font-size: 21px; margin: 2px 0; }
+  .sub { color: #9aa1ad; font-size: 14px; }
+  .net { display: inline-block; font-size: 12px; padding: 2px 8px; border-radius: 10px; margin-left: 6px; vertical-align: middle; }
+  .net.on { background: #1f5f3a; } .net.off { background: #5a2a2a; }
+  label { display: block; font-size: 14px; color: #b8bec9; margin: 14px 0 6px; }
+  input[type=text] { width: 100%; font-size: 17px; padding: 11px; border-radius: 10px; border: 1px solid #353943; background: #1d2028; color: #fff; }
+  .rec-area { text-align: center; margin: 22px 0 10px; }
+  .rec { width: 132px; height: 132px; border-radius: 50%; border: 6px solid #3a1d1d; background: #c62828; color: #fff; font-size: 17px; font-weight: 700; cursor: pointer; box-shadow: 0 6px 24px rgba(198,40,40,.35); }
+  .rec.on { background: #fff; color: #c62828; border-color: #c62828; animation: pulse 1.2s infinite; }
+  @keyframes pulse { 50% { box-shadow: 0 0 0 14px rgba(198,40,40,.15); } }
+  .timer { font-size: 32px; font-variant-numeric: tabular-nums; margin-top: 10px; }
+  .meter { height: 8px; background: #2a2d34; border-radius: 4px; overflow: hidden; margin: 8px 24px 0; }
+  .meter div { height: 100%; width: 0; background: #4caf50; transition: width .08s linear; }
+  .hint { color: #8a909c; font-size: 13px; margin-top: 8px; }
+  h2 { font-size: 15px; color: #9aa1ad; text-transform: uppercase; letter-spacing: .05em; margin: 26px 0 8px; }
+  .item { background: #1d2028; border-radius: 12px; padding: 12px; margin-bottom: 10px; border-left: 4px solid #555; }
+  .item.queued { border-left-color: #ffb300; } .item.sent { border-left-color: #43a047; } .item.sending { border-left-color: #29b6f6; }
+  .item input { font-size: 16px; padding: 7px 9px; font-weight: 600; }
+  .meta { color: #9aa1ad; font-size: 13px; margin: 6px 0; display: flex; justify-content: space-between; gap: 8px; }
+  .badge { font-weight: 600; }
+  .btns { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; margin-top: 8px; }
+  .btns button, .big { font-size: 14px; padding: 10px 4px; border-radius: 10px; border: none; background: #2a2d34; color: #e6e8ec; cursor: pointer; }
+  .btns .send { background: #1f8f4e; color: #fff; font-weight: 700; }
+  .big { width: 100%; font-size: 17px; font-weight: 700; padding: 14px; margin-top: 10px; }
+  .live { background: #7a1c1c; color: #fff; }
+  .trim { margin-top: 10px; background: #15171c; border-radius: 10px; padding: 10px; }
+  .trim input[type=range] { width: 100%; }
+  .trim .row { display: flex; justify-content: space-between; font-size: 13px; color: #b8bec9; }
+  audio { width: 100%; margin-top: 8px; }
+  .hidden { display: none; }
+  .empty { color: #8a909c; font-size: 14px; text-align: center; padding: 14px; }
+  .install { background: #1f4f7a; color: #fff; border-radius: 12px; padding: 12px; font-size: 14px; margin-top: 14px; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>🎙 Кабарчынын диктофону <span id="net" class="net"></span></h1>
+  <div class="sub" id="sub">Жазып алыңыз — интернет болбосо да сакталат, интернет пайда болгондо студияга өзү кетет.</div>
+
+  <label for="name">Атыңыз (кабарчы)</label>
+  <input type="text" id="name" maxlength="40" placeholder="Мисалы: Айбек, Ош">
+
+  <div class="rec-area">
+    <button class="rec" id="btnRec">● Жазуу</button>
+    <div class="timer" id="timer">0:00</div>
+    <div class="meter"><div id="meter"></div></div>
+    <div class="hint" id="recHint">Телефонду оозуңуздан 15–20 см аралыкта кармаңыз.</div>
+  </div>
+
+  <button class="big live" id="btnLive">🔴 Түз эфирге чыгуу (студияга чалуу)</button>
+  <div class="install hidden" id="install">📲 Бул диктофонду телефонуңузга орнотуп алыңыз: браузердин менюсунан <b>«Башкы экранга кошуу»</b> (Add to Home screen) дегенди басыңыз. Андан кийин ал интернетсиз да ачылат.</div>
+
+  <h2>Жазуулар</h2>
+  <div id="list"></div>
+</div>
+
+<script src="tmc-call.js?v=1"></script>
+<script>
+(function () {
+  'use strict';
+  const $ = (id) => document.getElementById(id);
+  const esc = (s) => String(s || '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+  const fmt = (s) => { s = Math.max(0, Math.round(s || 0)); return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0'); };
+
+  // Студиянын дареги шилтемеден келет жана эсте калат (башкы экрандан ачканда да иштеши үчүн)
+  const params = new URLSearchParams(location.search);
+  let studioId = params.get('s'), radio = params.get('r');
+  try {
+    if (studioId) { localStorage.setItem('tmcRepStudio', studioId); localStorage.setItem('tmcRepRadio', radio || ''); }
+    else { studioId = localStorage.getItem('tmcRepStudio'); radio = localStorage.getItem('tmcRepRadio'); }
+    $('name').value = localStorage.getItem('tmcName') || '';
+  } catch {}
+  if (radio) { document.title = radio + ' — кабарчы'; $('sub').textContent = radio + ' — жазып алыңыз: интернет болбосо да сакталат, интернет пайда болгондо студияга өзү кетет.'; }
+  if (!studioId) $('sub').textContent = 'Шилтеме толук эмес. Радиодон «Кабарчы шилтемесин» кайра сураңыз.';
+  $('name').addEventListener('input', () => { try { localStorage.setItem('tmcName', $('name').value.trim()); } catch {} });
+
+  if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
+  const standalone = matchMedia('(display-mode: standalone)').matches || navigator.standalone;
+  if (!standalone) $('install').classList.remove('hidden');
+
+  // ---------- Сактагыч (телефондун ичинде, IndexedDB) ----------
+  let db;
+  function openDb() {
+    return new Promise((res, rej) => {
+      const r = indexedDB.open('tmc-rep', 1);
+      r.onupgradeneeded = () => { const d = r.result; d.createObjectStore('items', { keyPath: 'id' }); d.createObjectStore('chunks', { autoIncrement: true }); };
+      r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error);
+    });
+  }
+  const tx = (store, mode, fn) => new Promise((res, rej) => { const t = db.transaction(store, mode); const out = fn(t.objectStore(store)); t.oncomplete = () => res(out && out.result !== undefined ? out.result : out); t.onerror = () => rej(t.error); });
+  const putItem = (it) => tx('items', 'readwrite', (s) => s.put(it));
+  const allItems = () => new Promise((res) => { const r = db.transaction('items').objectStore('items').getAll(); r.onsuccess = () => res(r.result.sort((a, b) => b.created - a.created)); });
+  const delItem = (id) => tx('items', 'readwrite', (s) => s.delete(id));
+
+  // ---------- Жазуу ----------
+  let rec = null, recStream = null, recId = null, recStart = 0, recTimer = null, chunks = [];
+  function pickMime() {
+    for (const m of ['audio/webm;codecs=opus', 'audio/mp4', 'audio/ogg;codecs=opus', 'audio/webm']) if (window.MediaRecorder && MediaRecorder.isTypeSupported(m)) return m;
+    return '';
+  }
+  function meter(s) {
+    try {
+      const ctx = new (window.AudioContext || window.webkitAudioContext)();
+      const an = ctx.createAnalyser(); an.fftSize = 512;
+      ctx.createMediaStreamSource(s).connect(an);
+      const d = new Uint8Array(an.fftSize);
+      (function loop() {
+        if (!rec) { $('meter').style.width = '0'; ctx.close(); return; }
+        an.getByteTimeDomainData(d);
+        let pk = 0; for (const v of d) pk = Math.max(pk, Math.abs(v - 128));
+        $('meter').style.width = Math.min(100, pk / 1.28) + '%';
+        $('meter').style.background = pk > 120 ? '#e53935' : '#4caf50';
+        requestAnimationFrame(loop);
+      })();
+    } catch {}
+  }
+  let wake = null;
+  async function startRec() {
+    if (!$('name').value.trim()) { $('name').focus(); $('name').style.borderColor = '#e53935'; return; }
+    try {
+      recStream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false, channelCount: 1, sampleRate: 48000 } });
+    } catch { alert('Микрофонго уруксат берилген жок. Браузердин жөндөөсүнөн уруксат бериңиз.'); return; }
+    const mime = pickMime();
+    rec = new MediaRecorder(recStream, mime ? { mimeType: mime, audioBitsPerSecond: 128000 } : undefined);
+    recId = 'r' + Date.now().toString(36); chunks = []; recStart = Date.now();
+    rec.ondataavailable = (e) => {
+      if (!e.data || !e.data.size) return;
+      chunks.push(e.data);
+      // Ар бир секунд телефонго сакталат — телефон өчүп калса да жазуу жоголбойт
+      tx('chunks', 'readwrite', (s) => s.add({ recId, mime: rec.mimeType, t: recStart, blob: e.data })).catch(() => {});
+    };
+    rec.onstop = finishRec;
+    rec.start(1000);
+    $('btnRec').classList.add('on'); $('btnRec').textContent = '■ Токтотуу';
+    $('recHint').textContent = 'Жазылып жатат…';
+    recTimer = setInterval(() => { $('timer').textContent = fmt((Date.now() - recStart) / 1000); }, 250);
+    meter(recStream);
+    try { wake = await navigator.wakeLock.request('screen'); } catch {}
+  }
+  async function finishRec() {
+    clearInterval(recTimer);
+    const mime = rec.mimeType || 'audio/webm';
+    const blob = new Blob(chunks, { type: mime });
+    const dur = (Date.now() - recStart) / 1000;
+    recStream.getTracks().forEach((t) => t.stop());
+    rec = null;
+    try { wake && wake.release(); } catch {}
+    const d = new Date(recStart);
+    const item = { id: recId, created: recStart, name: $('name').value.trim(), title: 'Жазуу ' + d.getHours() + ':' + String(d.getMinutes()).padStart(2, '0'), mime, dur, trimS: 0, trimE: dur, status: 'new', blob };
+    await putItem(item);
+    await clearChunks(recId);
+    $('btnRec').classList.remove('on'); $('btnRec').textContent = '● Жазуу'; $('timer').textContent = '0:00';
+    $('recHint').textContent = 'Сакталды. Атын жазып, «Студияга» басыңыз.';
+    render(item.id);
+  }
+  function clearChunks(id) {
+    return new Promise((res) => {
+      const t = db.transaction('chunks', 'readwrite'), s = t.objectStore('chunks');
+      s.openCursor().onsuccess = (e) => { const c = e.target.result; if (!c) return; if (!id || c.value.recId === id) c.delete(); c.continue(); };
+      t.oncomplete = res; t.onerror = res;
+    });
+  }
+  // Мурун үзүлүп калган жазууларды калыбына келтирүү
+  function recoverChunks() {
+    return new Promise((res) => {
+      const map = new Map();
+      const r = db.transaction('chunks').objectStore('chunks').openCursor();
+      r.onsuccess = async (e) => {
+        const c = e.target.result;
+        if (c) { const v = c.value; if (!map.has(v.recId)) map.set(v.recId, { mime: v.mime, t: v.t, parts: [] }); map.get(v.recId).parts.push(v.blob); c.continue(); return; }
+        for (const [id, v] of map) {
+          const blob = new Blob(v.parts, { type: v.mime });
+          await putItem({ id, created: v.t, name: $('name').value.trim(), title: 'Калыбына келтирилген жазуу', mime: v.mime, dur: v.parts.length, trimS: 0, trimE: v.parts.length, status: 'new', blob });
+        }
+        if (map.size) await clearChunks();
+        res();
+      };
+      r.onerror = res;
+    });
+  }
+  $('btnRec').onclick = () => { if (rec) rec.stop(); else startRec(); };
+
+  // ---------- Тизме ----------
+  let openTrim = null;
+  const STATUS = { new: ['Жөнөтүлө элек', ''], queued: ['⏳ Интернет күтүүдө', 'queued'], sending: ['📡 Жөнөтүлүүдө…', 'sending'], sent: ['✓ Студияга жетти', 'sent'] };
+  async function render() {
+    const items = await allItems();
+    $('list').innerHTML = items.length ? items.map((it) => {
+      const [st, cls] = STATUS[it.status] || STATUS.new;
+      const d = new Date(it.created);
+      return `<div class="item ${cls}" data-id="${it.id}">
+        <input type="text" class="ttl" value="${esc(it.title)}" placeholder="Аталышы (мис. Ош, базар)">
+        <div class="meta"><span>${String(d.getDate()).padStart(2, '0')}.${String(d.getMonth() + 1).padStart(2, '0')} ${d.getHours()}:${String(d.getMinutes()).padStart(2, '0')} · ${fmt(it.trimE - it.trimS)}</span><span class="badge">${st}${it.err ? ' — ' + esc(it.err) : ''}</span></div>
+        <div class="btns">
+          <button data-a="play">▶ Угуу</button><button data-a="trim">✂ Кесүү</button>
+          <button data-a="share">📤 Telegram</button><button data-a="del">🗑</button>
+        </div>
+        ${it.status !== 'sent' ? '<button class="big send" data-a="send" style="background:#1f8f4e;color:#fff">📨 Студияга жөнөтүү</button>' : ''}
+        ${openTrim === it.id ? `<div class="trim">
+          <audio controls src="${URL.createObjectURL(it.blob)}#t=${it.trimS}"></audio>
+          <div class="row"><span>Башы: <b id="tS">${fmt(it.trimS)}</b></span><span>Аягы: <b id="tE">${fmt(it.trimE)}</b></span></div>
+          <input type="range" id="rS" min="0" max="${it.dur}" step="0.1" value="${it.trimS}">
+          <input type="range" id="rE" min="0" max="${it.dur}" step="0.1" value="${it.trimE}">
+          <button class="big" data-a="trimok">✓ Сактоо</button></div>` : ''}
+      </div>`;
+    }).join('') : '<div class="empty">Азырынча жазуу жок. Кызыл баскычты басып, жазып баштаңыз.</div>';
+    if (openTrim) {
+      const it = items.find((x) => x.id === openTrim);
+      const aud = document.querySelector('.trim audio');
+      if (aud) aud.addEventListener('loadedmetadata', () => { if (isFinite(aud.duration) && aud.duration > 0 && Math.abs(aud.duration - it.dur) > 1) { it.dur = aud.duration; if (it.trimE > it.dur || it.trimE === 0) it.trimE = it.dur; putItem(it); } });
+      const rS = $('rS'), rE = $('rE');
+      if (rS) { rS.oninput = () => { if (+rS.value > +rE.value - 1) rS.value = +rE.value - 1; $('tS').textContent = fmt(rS.value); aud.currentTime = +rS.value; }; rE.oninput = () => { if (+rE.value < +rS.value + 1) rE.value = +rS.value + 1; $('tE').textContent = fmt(rE.value); aud.currentTime = Math.max(0, +rE.value - 3); }; }
+    }
+  }
+  $('list').addEventListener('change', async (e) => {
+    if (!e.target.classList.contains('ttl')) return;
+    const id = e.target.closest('.item').dataset.id;
+    const it = (await allItems()).find((x) => x.id === id);
+    if (it) { it.title = e.target.value.trim() || it.title; await putItem(it); }
+  });
+  let player = null;
+  $('list').addEventListener('click', async (e) => {
+    const b = e.target.closest('button[data-a]'); if (!b) return;
+    const id = b.closest('.item').dataset.id;
+    const it = (await allItems()).find((x) => x.id === id); if (!it) return;
+    const a = b.dataset.a;
+    if (a === 'play') {
+      if (player) { player.pause(); player = null; b.textContent = '▶ Угуу'; return; }
+      player = new Audio(URL.createObjectURL(it.blob)); player.currentTime = it.trimS; player.play();
+      b.textContent = '■ Токтотуу';
+      player.ontimeupdate = () => { if (player && player.currentTime >= it.trimE) { player.pause(); player = null; render(); } };
+      player.onended = () => { player = null; render(); };
+    }
+    if (a === 'trim') { openTrim = openTrim === id ? null : id; render(); }
+    if (a === 'trimok') { it.trimS = +$('rS').value; it.trimE = +$('rE').value; if (it.status === 'sent') it.status = 'new'; await putItem(it); openTrim = null; render(); }
+    if (a === 'del') { if (confirm('Бул жазууну өчүрөсүзбү?')) { await delItem(id); render(); } }
+    if (a === 'send') { it.status = 'queued'; it.err = ''; await putItem(it); render(); pump(); }
+    if (a === 'share') {
+      const ext = /mp4/.test(it.mime) ? 'm4a' : /ogg/.test(it.mime) ? 'ogg' : 'webm';
+      const file = new File([it.blob], `${it.name || 'Кабарчы'} - ${it.title}.${ext}`, { type: it.mime });
+      if (navigator.canShare && navigator.canShare({ files: [file] })) { try { await navigator.share({ files: [file], title: it.title, text: (it.name || '') + ': ' + it.title }); } catch {} }
+      else alert('Бул телефондо файлды бөлүшүү мүмкүн эмес. «Студияга жөнөтүү» баскычын колдонуңуз.');
+    }
+  });
+
+  // ---------- Студияга жөнөтүү (түз, серверсиз) ----------
+  // Ар бир жазуу WebRTC каналы аркылуу түз студиядагы TMC 01v'ге кетет.
+  const myId = TmcCall.randomId('tmc-r-', 12);
+  let sig = null, netOn = false, busy = false;
+  const waiters = new Map();
+  function setNet() { $('net').textContent = navigator.onLine && netOn ? '● онлайн' : '○ интернетсиз'; $('net').className = 'net ' + (navigator.onLine && netOn ? 'on' : 'off'); }
+  function ensureSig() {
+    if (sig || !navigator.onLine || !studioId) return;
+    sig = new TmcCall.Signal(myId, (m) => { const w = waiters.get(m.payload && m.payload.xid); if (w) w(m); });
+    sig.onState = (s) => { netOn = s === 'open'; setNet(); if (netOn) pump(); };
+  }
+  async function sendOne(it) {
+    const xid = 'x' + Math.random().toString(36).slice(2, 10);
+    const pc = new RTCPeerConnection({ iceServers: TmcCall.ICE });
+    const dc = pc.createDataChannel('rep', { ordered: true });
+    const done = new Promise((res, rej) => {
+      const to = setTimeout(() => rej(new Error('студия жооп берген жок')), 45000);
+      dc.onmessage = (e) => { if (e.data === 'ok') { clearTimeout(to); res(); } if (String(e.data).startsWith('err')) { clearTimeout(to); rej(new Error(String(e.data).slice(4))); } };
+      dc.onopen = async () => {
+        dc.send(JSON.stringify({ name: it.name, title: it.title, mime: it.mime, size: it.blob.size, dur: it.dur, trimS: it.trimS, trimE: it.trimE, created: it.created, id: it.id }));
+        const buf = new Uint8Array(await it.blob.arrayBuffer());
+        const CH = 16000;
+        dc.bufferedAmountLowThreshold = 256000;
+        for (let o = 0; o < buf.length; o += CH) {
+          if (dc.bufferedAmount > 1000000) await new Promise((r) => { dc.onbufferedamountlow = () => { dc.onbufferedamountlow = null; r(); }; });
+          dc.send(buf.subarray(o, o + CH));
+          if (o % (CH * 20) === 0) { it.err = Math.round(o / buf.length * 100) + '%'; $('list').querySelector(`[data-id="${it.id}"] .badge`) && ($('list').querySelector(`[data-id="${it.id}"] .badge`).textContent = '📡 Жөнөтүлүүдө… ' + it.err); }
+        }
+        dc.send('done');
+      };
+    });
+    const answer = new Promise((res) => waiters.set(xid, (m) => { if (m.type === 'ANSWER') res(m.payload.sdp); }));
+    await pc.setLocalDescription(await pc.createOffer());
+    await new Promise((res) => { if (pc.iceGatheringState === 'complete') return res(); const t = setTimeout(res, 3000); pc.addEventListener('icegatheringstatechange', () => { if (pc.iceGatheringState === 'complete') { clearTimeout(t); res(); } }); });
+    const offerMsg = () => sig.send('OFFER', studioId, { k: 'rep', xid, name: it.name, title: it.title, sdp: pc.localDescription.sdp });
+    offerMsg();
+    const again = setInterval(offerMsg, 5000);
+    try {
+      const sdp = await Promise.race([answer, new Promise((_, rej) => setTimeout(() => rej(new Error('студия табылган жок (программа жабык болушу мүмкүн)')), 30000))]);
+      clearInterval(again);
+      await pc.setRemoteDescription({ type: 'answer', sdp });
+      await done;
+    } finally { clearInterval(again); waiters.delete(xid); setTimeout(() => pc.close(), 1500); }
+  }
+  async function pump() {
+    if (busy || !navigator.onLine) return;
+    ensureSig();
+    if (!netOn) return;
+    busy = true;
+    try {
+      for (const it of await allItems()) {
+        if (it.status !== 'queued' && it.status !== 'sending') continue;
+        it.status = 'sending'; it.err = ''; await putItem(it); render();
+        try { await sendOne(it); it.status = 'sent'; it.err = ''; it.blob = it.blob; }
+        catch (err) { it.status = 'queued'; it.err = err.message; }
+        await putItem(it); render();
+        if (it.status !== 'sent') break; // кийинки аракетке чейин күтөбүз
+      }
+    } finally { busy = false; }
+  }
+  addEventListener('online', () => { setNet(); ensureSig(); pump(); });
+  addEventListener('offline', setNet);
+  setInterval(pump, 20000);
+
+  $('btnLive').onclick = () => {
+    if (!studioId) return alert('Шилтеме толук эмес.');
+    location.href = '../call/?s=' + encodeURIComponent(studioId) + (radio ? '&r=' + encodeURIComponent(radio) : '');
+  };
+
+  openDb().then(async (d) => { db = d; await recoverChunks(); render(); setNet(); ensureSig(); pump(); });
+})();
+</script>
+</body>
+</html>
