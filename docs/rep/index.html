@@ -42,6 +42,9 @@
   .trim .row { display: flex; justify-content: space-between; font-size: 13px; color: #b8bec9; }
   audio { width: 100%; margin-top: 8px; }
   .hidden { display: none; }
+  .kinds { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
+  .kinds button { font-size: 13px; padding: 10px 4px; border-radius: 10px; border: 1px solid #353943; background: #1d2028; color: #e6e8ec; }
+  .kinds button.on { background: #1f4f7a; border-color: #29b6f6; color: #fff; font-weight: 700; }
   .review { background: #1d2028; border: 2px solid #43a047; border-radius: 14px; padding: 14px; margin: 6px 0 14px; }
   .rv-head { font-size: 17px; margin-bottom: 8px; }
   .rv-play { background: #2a2d34; color: #fff; }
@@ -58,8 +61,14 @@
   <h1>🎙 Кабарчынын диктофону <span id="net" class="net"></span></h1>
   <div class="sub" id="sub">Жазып алыңыз — интернет болбосо да сакталат, интернет пайда болгондо студияга өзү кетет.</div>
 
-  <label for="name">Атыңыз (кабарчы)</label>
+  <label for="name" id="nameLbl">Атыңыз (кабарчы)</label>
   <input type="text" id="name" maxlength="40" placeholder="Мисалы: Айбек, Ош">
+  <div id="lsBox" class="hidden">
+    <label>Эмне жөнөтөсүз?</label>
+    <div class="kinds" id="kinds">
+      <button data-k="salam" class="on">💐 Салам айтуу</button><button data-k="song">🎵 Ыр суроо</button><button data-k="q">❓ Суроо / пикир</button>
+    </div>
+  </div>
 
   <div class="rec-area">
     <button class="rec" id="btnRec">● Жазуу</button>
@@ -102,6 +111,22 @@
   } catch {}
   if (radio) { document.title = radio + ' — кабарчы'; $('sub').textContent = radio + ' — жазып алыңыз: интернет болбосо да сакталат, интернет пайда болгондо студияга өзү кетет.'; }
   if (!studioId) $('sub').textContent = 'Шилтеме толук эмес. Радиодон «Кабарчы шилтемесин» кайра сураңыз.';
+  // Угармандын режими (?u=1): салам, ыр суроо, пикир — 60 секунддан ашпайт
+  const listener = params.get('u') === '1' || (!params.get('s') && localStorage.getItem('tmcRepMode') === 'u');
+  try { if (params.get('s')) localStorage.setItem('tmcRepMode', listener ? 'u' : 'r'); } catch {}
+  const MAXSEC = listener ? 60 : 0;
+  let lKind = 'salam';
+  const KIND_NAME = { salam: '💐 Салам', song: '🎵 Ыр суроо', q: '❓ Суроо/пикир' };
+  if (listener) {
+    document.querySelector('h1').firstChild.textContent = '💌 Радиого үн кат ';
+    $('nameLbl').textContent = 'Атыңыз жана шаарыңыз';
+    $('sub').textContent = (radio ? radio + ' — ' : '') + 'досторуңузга салам айтыңыз, ыр сураңыз же пикириңизди жазып жибериңиз (60 секундга чейин). DJ эфирде угузушу мүмкүн!';
+    $('lsBox').classList.remove('hidden');
+    $('btnLive').textContent = '📞 Түз эфирге чалуу';
+    $('rvTitle').placeholder = 'Кимге салам / кайсы ыр (кыскача)';
+    $('recHint').textContent = 'Кызыл баскычты басып, сүйлөңүз (60 секундга чейин).';
+    $('kinds').onclick = (e) => { const b = e.target.closest('button[data-k]'); if (!b) return; lKind = b.dataset.k; [...$('kinds').children].forEach((x) => x.classList.toggle('on', x === b)); };
+  }
   $('name').addEventListener('input', () => { try { localStorage.setItem('tmcName', $('name').value.trim()); } catch {} });
 
   if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
@@ -163,7 +188,11 @@
     rec.start(1000);
     $('btnRec').classList.add('on'); $('btnRec').textContent = '■ Токтотуу';
     $('recHint').textContent = 'Жазылып жатат…';
-    recTimer = setInterval(() => { $('timer').textContent = fmt((Date.now() - recStart) / 1000); }, 250);
+    recTimer = setInterval(() => {
+      const t = (Date.now() - recStart) / 1000;
+      $('timer').textContent = fmt(t) + (MAXSEC ? ' / ' + fmt(MAXSEC) : '');
+      if (MAXSEC && t >= MAXSEC && rec && rec.state === 'recording') rec.stop();
+    }, 250);
     meter(recStream);
     try { wake = await navigator.wakeLock.request('screen'); } catch {}
   }
@@ -176,7 +205,7 @@
     rec = null;
     try { wake && wake.release(); } catch {}
     const d = new Date(recStart);
-    const item = { id: recId, created: recStart, name: $('name').value.trim(), title: 'Жазуу ' + d.getHours() + ':' + String(d.getMinutes()).padStart(2, '0'), mime, dur, trimS: 0, trimE: dur, status: 'new', blob };
+    const item = { id: recId, created: recStart, name: $('name').value.trim(), title: listener ? KIND_NAME[lKind] : 'Жазуу ' + d.getHours() + ':' + String(d.getMinutes()).padStart(2, '0'), kind: listener ? lKind : 'report', mime, dur, trimS: 0, trimE: dur, status: 'new', blob };
     await putItem(item);
     await clearChunks(recId);
     $('btnRec').classList.remove('on'); $('btnRec').textContent = '● Жазуу'; $('timer').textContent = '0:00';
@@ -221,7 +250,10 @@
     $('review').scrollIntoView({ behavior: 'smooth', block: 'center' });
   }
   function hideReview() { if (rvAudio) { rvAudio.pause(); rvAudio = null; } $('rvPlay').textContent = '▶ Кайра угуу'; $('review').classList.add('hidden'); rvItem = null; }
-  async function rvSaveTitle() { if (rvItem && $('rvTitle').value.trim()) { rvItem.title = $('rvTitle').value.trim(); await putItem(rvItem); } }
+  async function rvSaveTitle() {
+    const t = $('rvTitle').value.trim();
+    if (rvItem && t) { rvItem.title = listener ? KIND_NAME[rvItem.kind] + ': ' + t : t; await putItem(rvItem); }
+  }
   $('rvTitle').addEventListener('change', async () => { await rvSaveTitle(); render(); });
   $('rvPlay').onclick = () => {
     if (!rvItem) return;
@@ -327,7 +359,7 @@
       const to = setTimeout(() => rej(new Error('студия жооп берген жок')), 45000);
       dc.onmessage = (e) => { if (e.data === 'ok') { clearTimeout(to); res(); } if (String(e.data).startsWith('err')) { clearTimeout(to); rej(new Error(String(e.data).slice(4))); } };
       dc.onopen = async () => {
-        dc.send(JSON.stringify({ name: it.name, title: it.title, mime: it.mime, size: it.blob.size, dur: it.dur, trimS: it.trimS, trimE: it.trimE, created: it.created, id: it.id }));
+        dc.send(JSON.stringify({ kind: it.kind || 'report', name: it.name, title: it.title, mime: it.mime, size: it.blob.size, dur: it.dur, trimS: it.trimS, trimE: it.trimE, created: it.created, id: it.id }));
         const buf = new Uint8Array(await it.blob.arrayBuffer());
         const CH = 16000;
         dc.bufferedAmountLowThreshold = 256000;
