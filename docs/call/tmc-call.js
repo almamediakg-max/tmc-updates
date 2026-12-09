@@ -3,7 +3,13 @@
 (function (root) {
   'use strict';
 
-  const ICE = [{ urls: 'stun:stun.l.google.com:19302' }, { urls: 'stun:stun1.l.google.com:19302' }];
+  // TURN (Metered): мобилдик интернеттен түз туташпаганда үн ушул сервер аркылуу өтөт
+  const TURN_USER = 'e1866ae857024035ec562348', TURN_PASS = 'Y0B47DlOikfaLpKz';
+  const ICE = [
+    { urls: 'stun:stun.l.google.com:19302' },
+    { urls: 'stun:stun.relay.metered.ca:80' },
+    { urls: ['turn:global.relay.metered.ca:80', 'turn:global.relay.metered.ca:80?transport=tcp', 'turn:global.relay.metered.ca:443', 'turns:global.relay.metered.ca:443?transport=tcp'], username: TURN_USER, credential: TURN_PASS }
+  ];
   // Бири-бирин табуу үчүн ачык MQTT серверлери. Үчөө тең бир убакта колдонулат:
   // бирөө иштебей калса, калгандары аркылуу байланыш уланат.
   const BROKERS = ['wss://broker.hivemq.com:8884/mqtt', 'wss://broker.emqx.io:8084/mqtt', 'wss://test.mosquitto.org:8081'];
@@ -111,13 +117,42 @@
     return sdp.replace(/(a=rtpmap:\d+ opus\/48000[^\r\n]*\r?\n)/i, '$1a=fmtp:' + pt + ' ' + extra + '\r\n');
   }
 
+  async function setBitrate(pc, bps) {
+    for (const s of pc.getSenders()) {
+      if (!s.track || s.track.kind !== 'audio') continue;
+      try { const p = s.getParameters(); if (!p.encodings || !p.encodings.length) p.encodings = [{}]; p.encodings[0].maxBitrate = bps; await s.setParameters(p); } catch {}
+    }
+  }
+  // Байланыш TURN сервер аркылуу өтсө — үн жеңилирээк (48 кбит/сек) жиберилет, бекер көлөм көпкө жетет
+  async function viaRelay(pc) {
+    try {
+      const st = await pc.getStats();
+      let pair = null;
+      st.forEach((r) => { if (r.type === 'transport' && r.selectedCandidatePairId) pair = st.get(r.selectedCandidatePairId); });
+      if (!pair) st.forEach((r) => { if (r.type === 'candidate-pair' && (r.selected || (r.nominated && r.state === 'succeeded'))) pair = pair || r; });
+      if (!pair) return false;
+      const l = st.get(pair.localCandidateId), r = st.get(pair.remoteCandidateId);
+      return (l && l.candidateType === 'relay') || (r && r.candidateType === 'relay');
+    } catch { return false; }
+  }
+  function watchRelay(pc) {
+    const check = async () => {
+      if (pc.connectionState !== 'connected') return;
+      const relay = await viaRelay(pc);
+      pc.tmcRelay = relay;
+      await setBitrate(pc, relay ? 48000 : 128000);
+    };
+    pc.addEventListener('connectionstatechange', check);
+    check();
+  }
   async function boostSenders(pc) {
+    if (!pc.tmcWatch) { pc.tmcWatch = true; watchRelay(pc); }
     for (const s of pc.getSenders()) {
       if (!s.track || s.track.kind !== 'audio') continue;
       try {
         const p = s.getParameters();
         if (!p.encodings || !p.encodings.length) p.encodings = [{}];
-        p.encodings[0].maxBitrate = 128000;
+        p.encodings[0].maxBitrate = pc.tmcRelay ? 48000 : 128000;
         await s.setParameters(p);
       } catch {}
     }
