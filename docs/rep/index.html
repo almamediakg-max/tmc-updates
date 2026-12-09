@@ -93,7 +93,7 @@
   <div id="list"></div>
 </div>
 
-<script src="tmc-call.js?v=2"></script>
+<script src="tmc-call.js?v=3"></script>
 <script>
 (function () {
   'use strict';
@@ -154,9 +154,12 @@
     for (const m of ['audio/webm;codecs=opus', 'audio/mp4', 'audio/ogg;codecs=opus', 'audio/webm']) if (window.MediaRecorder && MediaRecorder.isTypeSupported(m)) return m;
     return '';
   }
+  const isIOS = /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+  let gestureCtx = null; // iPhone'до AudioContext баскыч басылган замат ачылбаса, үн бербейт
   function meter(s) {
     try {
-      const ctx = new (window.AudioContext || window.webkitAudioContext)();
+      const ctx = gestureCtx || new (window.AudioContext || window.webkitAudioContext)();
+      gestureCtx = null;
       const an = ctx.createAnalyser(); an.fftSize = 512;
       ctx.createMediaStreamSource(s).connect(an);
       const d = new Uint8Array(an.fftSize);
@@ -179,7 +182,8 @@
     const mime = pickMime();
     // Телефонду кармагандагы дүңгүрөө жана тыкылдоо (100 Гцтен төмөн) жазууга кирбейт
     let recSrc = recStream;
-    try {
+    // iPhone'до (Safari) фильтр аркылуу жазуу токтобой калат — түз микрофондон жазабыз (фильтрди студия өзү жасайт)
+    if (!isIOS) try {
       const AC = window.AudioContext || window.webkitAudioContext;
       recCtx = new AC({ sampleRate: 48000 });
       const hp1 = recCtx.createBiquadFilter(), hp2 = recCtx.createBiquadFilter();
@@ -196,21 +200,38 @@
       // Ар бир секунд телефонго сакталат — телефон өчүп калса да жазуу жоголбойт
       tx('chunks', 'readwrite', (s) => s.add({ recId, mime: rec.mimeType, t: recStart, blob: e.data })).catch(() => {});
     };
-    rec.onstop = finishRec;
+    rec.onstop = () => finishRec();
     rec.start(1000);
     $('btnRec').classList.add('on'); $('btnRec').textContent = '■ Токтотуу';
     $('recHint').textContent = 'Жазылып жатат…';
     recTimer = setInterval(() => {
       const t = (Date.now() - recStart) / 1000;
       $('timer').textContent = fmt(t) + (MAXSEC ? ' / ' + fmt(MAXSEC) : '');
-      if (MAXSEC && t >= MAXSEC && rec && rec.state === 'recording') rec.stop();
+      if (MAXSEC && t >= MAXSEC && rec && rec.state === 'recording') stopRec();
     }, 250);
     meter(recStream);
     try { wake = await navigator.wakeLock.request('screen'); } catch {}
   }
+  let finishing = false;
+  function stopRec() {
+    if (!rec || finishing) return;
+    $('btnRec').textContent = '… Сакталууда'; $('recHint').textContent = 'Сакталып жатат…';
+    try { if (rec.state === 'recording') rec.requestData(); } catch {}
+    try { rec.stop(); } catch { finishRec(); return; }
+    // Кээ бир телефондордо (iPhone) «токтоду» деген билдирүү келбей калат — 2 секунддан кийин өзүбүз бүтүрөбүз
+    const r0 = rec; setTimeout(() => { if (rec === r0) finishRec(); }, 2000);
+  }
   async function finishRec() {
+    if (!rec || finishing) return;
+    finishing = true;
+    try { await finishRec2(); } catch (err) {
+      $('btnRec').classList.remove('on'); $('btnRec').textContent = '● Жазуу';
+      alert('Жазууну сактоодо ката: ' + err.message);
+    } finally { finishing = false; rec = null; }
+  }
+  async function finishRec2() {
     clearInterval(recTimer);
-    const mime = rec.mimeType || 'audio/webm';
+    const mime = rec.mimeType || pickMime() || 'audio/mp4';
     const blob = new Blob(chunks, { type: mime });
     const dur = (Date.now() - recStart) / 1000;
     recStream.getTracks().forEach((t) => t.stop());
@@ -219,8 +240,7 @@
     try { wake && wake.release(); } catch {}
     const d = new Date(recStart);
     const item = { id: recId, created: recStart, name: $('name').value.trim(), title: listener ? KIND_NAME[lKind] : 'Жазуу ' + d.getHours() + ':' + String(d.getMinutes()).padStart(2, '0'), kind: listener ? lKind : 'report', mime, dur, trimS: 0, trimE: dur, status: 'new', blob };
-    await putItem(item);
-    await clearChunks(recId);
+    try { await putItem(item); await clearChunks(recId); } catch {}
     $('btnRec').classList.remove('on'); $('btnRec').textContent = '● Жазуу'; $('timer').textContent = '0:00';
     $('recHint').textContent = 'Телефонду оозуңуздан 15–20 см аралыкта кармаңыз.';
     showReview(item);
@@ -251,7 +271,12 @@
       r.onerror = res;
     });
   }
-  $('btnRec').onclick = () => { if (rec) rec.stop(); else { hideReview(); startRec(); } };
+  $('btnRec').onclick = () => {
+    if (rec) return stopRec();
+    if (finishing) return;
+    try { gestureCtx = new (window.AudioContext || window.webkitAudioContext)(); gestureCtx.resume(); } catch { gestureCtx = null; }
+    hideReview(); startRec();
+  };
 
   // ---------- Жаңы жазууну дароо карап чыгуу ----------
   let rvItem = null, rvAudio = null;
