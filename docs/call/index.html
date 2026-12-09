@@ -37,7 +37,6 @@
     <label for="name">Атыңыз жана шаарыңыз</label>
     <input type="text" id="name" placeholder="Мисалы: Айбек, Ош" maxlength="40">
     <label class="chk"><input type="checkbox" id="hp"> Наушник кийдим (үн тазараак угулат)</label>
-    <label class="chk"><input type="checkbox" id="cam"> Камераны күйгүзүү (видео менен)</label>
     <button class="call" id="btnCall">📞 Чалуу</button>
     <div class="tip">Микрофонго уруксат сураганда «Уруксат берүү» деп басыңыз. Тынч жерде сүйлөңүз.</div>
   </div>
@@ -89,7 +88,7 @@
     const name = $('name').value.trim();
     if (!name) { $('name').focus(); $('name').style.borderColor = '#e53935'; return; }
     try { localStorage.setItem('tmcName', name); } catch {}
-    const hp = $('hp').checked, cam = $('cam').checked;
+    const hp = $('hp').checked, cam = false; // азырынча үн гана
     $('form').classList.add('hidden'); $('live').classList.remove('hidden');
     setStatus('Микрофонго уруксат берилүүдө…');
     try {
@@ -115,7 +114,7 @@
     };
     pc.onicecandidate = (e) => { if (e.candidate) sig.send('CANDIDATE', studioId, { callId, c: e.candidate }); };
     pc.onconnectionstatechange = () => {
-      if (pc.connectionState === 'failed') setStatus('Байланыш үзүлдү. Интернетти текшерип, кайра чалыңыз.');
+      if (pc.connectionState === 'failed') setStatus(answered ? 'Байланыш үзүлдү. Интернетти текшерип, кайра чалыңыз.' : 'Мобилдик интернеттен студияга туташпай жатат. Wi-Fi\'га туташып, кайра чалыңыз.');
     };
 
     sig = new TmcCall.Signal(myId, onSignal);
