@@ -93,7 +93,7 @@
   <div id="list"></div>
 </div>
 
-<script src="tmc-call.js?v=1"></script>
+<script src="tmc-call.js?v=2"></script>
 <script>
 (function () {
   'use strict';
@@ -394,8 +394,49 @@
       const sdp = await Promise.race([answer, new Promise((_, rej) => setTimeout(() => rej(new Error('студия табылган жок (программа жабык болушу мүмкүн)')), 30000))]);
       clearInterval(again);
       await pc.setRemoteDescription({ type: 'answer', sdp });
+      // Түз байланыш 10 секундда ачылбаса (мобилдик интернетте көп болот) — сервер аркылуу жөнөтөбүз
+      const opened = await Promise.race([
+        new Promise((r) => { if (dc.readyState === 'open') r(true); dc.addEventListener('open', () => r(true)); }),
+        new Promise((r) => setTimeout(() => r(false), 10000))
+      ]);
+      if (!opened) { done.catch(() => {}); waiters.delete(xid); try { pc.close(); } catch {} return relaySend(it); }
       await done;
     } finally { clearInterval(again); waiters.delete(xid); setTimeout(() => pc.close(), 1500); }
+  }
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  async function relaySend(it) {
+    const xid = 'r' + Math.random().toString(36).slice(2, 10);
+    const buf = new Uint8Array(await it.blob.arrayBuffer());
+    const CH = 24000, n = Math.ceil(buf.length / CH);
+    const b64 = (i) => { const u = buf.subarray(i * CH, (i + 1) * CH); let s = ''; for (let k = 0; k < u.length; k += 8000) s += String.fromCharCode.apply(null, u.subarray(k, k + 8000)); return btoa(s); };
+    const meta = { kind: it.kind || 'report', name: it.name, title: it.title, mime: it.mime, size: buf.length, dur: it.dur, trimS: it.trimS, trimE: it.trimE, created: it.created, id: it.id };
+    const badge = () => $('list').querySelector(`[data-id="${it.id}"] .badge`);
+    let reply = null, wake = null;
+    waiters.set(xid, (m) => { if (['ROK', 'RNEED', 'RERR'].includes(m.type)) { reply = m; if (wake) wake(); } });
+    const sendList = async (list) => {
+      for (let j = 0; j < list.length; j++) {
+        sig.send('RCH', studioId, { xid, i: list[j], d: b64(list[j]) });
+        const b = badge(); if (b) b.textContent = '📡 Жөнөтүлүүдө… ' + Math.round((j + 1) / list.length * 100) + '%';
+        await sleep(150);
+      }
+    };
+    try {
+      sig.send('RMETA', studioId, { xid, meta, n });
+      await sleep(300);
+      await sendList([...Array(n).keys()]);
+      for (let round = 0; round < 10; round++) {
+        reply = null;
+        sig.send('RDONE', studioId, { xid, n });
+        await new Promise((r) => { wake = r; setTimeout(r, 15000); });
+        wake = null;
+        if (!reply) continue;
+        if (reply.type === 'ROK') return;
+        if (reply.type === 'RERR') throw new Error(reply.payload.e || 'студияда ката');
+        if (reply.payload.meta) { sig.send('RMETA', studioId, { xid, meta, n }); await sleep(300); }
+        await sendList(reply.payload.miss || []);
+      }
+      throw new Error('студияга толук жеткен жок, кайра аракет кылынат');
+    } finally { waiters.delete(xid); }
   }
   async function pump() {
     if (busy || !navigator.onLine) return;

@@ -88,7 +88,7 @@
       if (!m || !m.mid || this.seen.has(m.mid)) return; // бир эле билдирүү бир нече серверден келет
       this.seen.add(m.mid);
       if (this.seen.size > 500) this.seen = new Set([...this.seen].slice(-200));
-      if (['OFFER', 'ANSWER', 'CANDIDATE', 'LEAVE'].includes(m.type)) this.onMessage(m);
+      if (['OFFER', 'ANSWER', 'CANDIDATE', 'LEAVE', 'RMETA', 'RCH', 'RDONE', 'RNEED', 'ROK', 'RERR'].includes(m.type)) this.onMessage(m);
     }
     send(type, dst, payload) {
       if (!this.ready) { this.queue.push({ type, dst, payload }); return; }
