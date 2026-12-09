@@ -114,7 +114,8 @@
     };
     pc.onicecandidate = (e) => { if (e.candidate) sig.send('CANDIDATE', studioId, { callId, c: e.candidate }); };
     pc.onconnectionstatechange = () => {
-      if (pc.connectionState === 'failed') setStatus(answered ? 'Байланыш үзүлдү. Интернетти текшерип, кайра чалыңыз.' : 'Мобилдик интернеттен студияга туташпай жатат. Wi-Fi\'га туташып, кайра чалыңыз.');
+      if (pc.connectionState === 'connected') pc._was = true;
+      if (pc.connectionState === 'failed') setStatus(pc._was ? 'Байланыш үзүлдү. Интернетти текшерип, кайра чалыңыз.' : 'Мобилдик интернеттен студияга туташпай жатат. Wi-Fi\'га туташып, кайра чалыңыз.');
     };
 
     sig = new TmcCall.Signal(myId, onSignal);
