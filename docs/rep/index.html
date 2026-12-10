@@ -42,6 +42,9 @@
   .trim .row { display: flex; justify-content: space-between; font-size: 13px; color: #b8bec9; }
   audio { width: 100%; margin-top: 8px; }
   .hidden { display: none; }
+  .script { background: #fff8e1; color: #222; border-radius: 12px; padding: 14px 16px; font-size: 21px; line-height: 1.45; font-weight: 600; margin: 6px 0 8px; }
+  .script b { color: #c62828; }
+  .thanks { background: #1b5e20; color: #fff; border-radius: 12px; padding: 14px; font-size: 18px; text-align: center; margin: 10px 0; }
   .kinds { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
   .kinds button { font-size: 13px; padding: 10px 4px; border-radius: 10px; border: 1px solid #353943; background: #1d2028; color: #e6e8ec; }
   .kinds button.on { background: #1f4f7a; border-color: #29b6f6; color: #fff; font-weight: 700; }
@@ -63,6 +66,12 @@
 
   <label for="name" id="nameLbl">Атыңыз (кабарчы)</label>
   <input type="text" id="name" maxlength="40" placeholder="Мисалы: Айбек, Ош">
+  <div id="grBox" class="hidden">
+    <label>Ушул текстти окуп бериңиз:</label>
+    <div class="script" id="script"></div>
+    <div class="hint" style="text-align:left">Каалсаңыз, өз сөзүңүздү да кошсоңуз болот. Тынч жерде, телефонду оозуңуздан 15–20 см аралыкта кармап жазыңыз.</div>
+  </div>
+  <div class="thanks hidden" id="thanks">🎉 Рахмат! Куттуктооңуз радиого жетти.</div>
   <div id="lsBox" class="hidden">
     <label>Эмне жөнөтөсүз?</label>
     <div class="kinds" id="kinds">
@@ -112,9 +121,32 @@
   if (radio) { document.title = radio + ' — кабарчы'; $('sub').textContent = radio + ' — жазып алыңыз: интернет болбосо да сакталат, интернет пайда болгондо студияга өзү кетет.'; }
   if (!studioId) $('sub').textContent = 'Шилтеме толук эмес. Радиодон «Кабарчы шилтемесин» кайра сураңыз.';
   // Угармандын режими (?u=1): салам, ыр суроо, пикир — 60 секунддан ашпайт
-  const listener = params.get('u') === '1' || (!params.get('s') && localStorage.getItem('tmcRepMode') === 'u');
-  try { if (params.get('s')) localStorage.setItem('tmcRepMode', listener ? 'u' : 'r'); } catch {}
-  const MAXSEC = listener ? 60 : 0;
+  const savedMode = (() => { try { return localStorage.getItem('tmcRepMode'); } catch { return ''; } })();
+  // Куттуктоо режими (?g=1): ырчы текстти окуп, жазып жиберет. Текстти шилтемеде ?t=... менен өзгөртсө болот
+  const greet = params.get('g') === '1' || (!params.get('s') && savedMode === 'g');
+  const listener = !greet && (params.get('u') === '1' || (!params.get('s') && savedMode === 'u'));
+  try { if (params.get('s')) localStorage.setItem('tmcRepMode', greet ? 'g' : listener ? 'u' : 'r'); } catch {}
+  const MAXSEC = listener ? 60 : greet ? 120 : 0;
+  const DEF_SCRIPT = 'Кирип келген жаңы жылыбыз куттуу болсун! {R} радиосун 20 жылдык эфири менен куттуктайм! Урматым менен {N}!';
+  let scriptTpl = params.get('t') || (() => { try { return localStorage.getItem('tmcGreetText'); } catch { return ''; } })() || DEF_SCRIPT;
+  try { if (params.get('t')) localStorage.setItem('tmcGreetText', params.get('t')); } catch {}
+  const renderScript = () => {
+    const n = $('name').value.trim();
+    $('script').innerHTML = esc(scriptTpl).replace('{R}', esc(radio || 'Миң Кыял FM')).replace('{N}', n ? '<b>' + esc(n) + '</b>' : '<b>[атыңыз]</b>');
+  };
+  if (greet) {
+    document.querySelector('h1').firstChild.textContent = '🎉 Куттуктоо ';
+    document.title = 'Куттуктоо' + (radio ? ' — ' + radio : '');
+    $('nameLbl').textContent = 'Атыңыз (ырчы, артист)';
+    $('name').placeholder = 'Мисалы: Баланчаев Түкүнчө';
+    $('sub').classList.add('hidden');
+    $('grBox').classList.remove('hidden');
+    $('btnLive').classList.add('hidden');
+    $('rvTitle').classList.add('hidden');
+    $('recHint').textContent = 'Кызыл баскычты басып, текстти окуңуз. Бүткөндө «Токтотуу» басыңыз.';
+    $('name').addEventListener('input', renderScript);
+    renderScript();
+  }
   let lKind = 'salam';
   const KIND_NAME = { salam: '💐 Салам', song: '🎵 Ыр суроо', q: '❓ Суроо/пикир' };
   if (listener) {
@@ -132,7 +164,7 @@
 
   if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
   const standalone = matchMedia('(display-mode: standalone)').matches || navigator.standalone;
-  if (!standalone) $('install').classList.remove('hidden');
+  if (!standalone && !greet) $('install').classList.remove('hidden');
 
   // ---------- Сактагыч (телефондун ичинде, IndexedDB) ----------
   let db;
@@ -239,7 +271,7 @@
     rec = null;
     try { wake && wake.release(); } catch {}
     const d = new Date(recStart);
-    const item = { id: recId, created: recStart, name: $('name').value.trim(), title: listener ? KIND_NAME[lKind] : 'Жазуу ' + d.getHours() + ':' + String(d.getMinutes()).padStart(2, '0'), kind: listener ? lKind : 'report', mime, dur, trimS: 0, trimE: dur, status: 'new', blob };
+    const item = { id: recId, created: recStart, name: $('name').value.trim(), title: greet ? 'Куттуктоо' : listener ? KIND_NAME[lKind] : 'Жазуу ' + d.getHours() + ':' + String(d.getMinutes()).padStart(2, '0'), kind: greet ? 'greet' : listener ? lKind : 'report', mime, dur, trimS: 0, trimE: dur, status: 'new', blob };
     try { await putItem(item); await clearChunks(recId); } catch {}
     $('btnRec').classList.remove('on'); $('btnRec').textContent = '● Жазуу'; $('timer').textContent = '0:00';
     $('recHint').textContent = 'Телефонду оозуңуздан 15–20 см аралыкта кармаңыз.';
@@ -328,7 +360,7 @@
         <div class="meta"><span>${String(d.getDate()).padStart(2, '0')}.${String(d.getMonth() + 1).padStart(2, '0')} ${d.getHours()}:${String(d.getMinutes()).padStart(2, '0')} · ${fmt(it.trimE - it.trimS)}</span><span class="badge">${st}${it.err ? ' — ' + esc(it.err) : ''}</span></div>
         <div class="btns" style="grid-template-columns:repeat(${listener ? 3 : 4},1fr)">
           <button data-a="play">▶ Угуу</button><button data-a="trim">✂ Кесүү</button>
-          ${listener ? '' : '<button data-a="share">📤 Telegram</button>'}<button data-a="del">🗑</button>
+          ${listener || greet ? '' : '<button data-a="share">📤 Telegram</button>'}<button data-a="del">🗑</button>
         </div>
         ${it.status !== 'sent' ? '<button class="big send" data-a="send" style="background:#1f8f4e;color:#fff">📨 Студияга жөнөтүү</button>' : ''}
         ${openTrim === it.id ? `<div class="trim">
@@ -472,7 +504,7 @@
       for (const it of await allItems()) {
         if (it.status !== 'queued' && it.status !== 'sending') continue;
         it.status = 'sending'; it.err = ''; await putItem(it); render();
-        try { await sendOne(it); it.status = 'sent'; it.err = ''; it.blob = it.blob; }
+        try { await sendOne(it); it.status = 'sent'; it.err = ''; it.blob = it.blob; if (greet) { $('thanks').classList.remove('hidden'); setTimeout(() => $('thanks').classList.add('hidden'), 15000); } }
         catch (err) { it.status = 'queued'; it.err = err.message; }
         await putItem(it); render();
         if (it.status !== 'sent') break; // кийинки аракетке чейин күтөбүз
